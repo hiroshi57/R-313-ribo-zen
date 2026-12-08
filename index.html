@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>分割・リボ 総支払額シミュレーター — 利息と毎月返済額を可視化</title>
+<style>
+  :root{--bg:#0f1117;--card:#1a1d27;--card2:#232734;--ink:#e8eaf0;--sub:#9aa3b8;--accent:#5b8cff;--accent2:#3ad29f;--line:#2c3142;--warn:#ffb454;--danger:#ff6b6b}
+  @media (prefers-color-scheme:light){:root{--bg:#f5f6fa;--card:#fff;--card2:#eef1f7;--ink:#1a1d27;--sub:#5a6378;--line:#e2e6ef}}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.6}
+  header{max-width:760px;margin:0 auto;padding:28px 20px 6px}
+  h1{font-size:1.5rem;margin:0 0 4px}.lead{color:var(--sub);font-size:.92rem;margin:0}
+  main{max-width:760px;margin:0 auto;padding:12px 20px 60px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:16px 0}
+  label{display:block;font-size:.85rem;color:var(--sub);margin:10px 0 4px}
+  input{width:100%;padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:8px;color:var(--ink);font-size:1rem}
+  button.act{cursor:pointer;border:none;border-radius:9px;padding:11px 20px;font-weight:600;background:var(--accent);color:#fff;margin-top:14px;width:100%}
+  .btn-ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line);cursor:pointer;border-radius:8px;padding:8px 12px;font-weight:600;width:auto}
+  .res-row{display:flex;justify-content:space-between;align-items:baseline;padding:10px 0;border-bottom:1px solid var(--line)}
+  .res-row .k{color:var(--sub);font-size:.9rem}
+  .res-row .v{font-weight:700;font-size:1.15rem;font-variant-numeric:tabular-nums}
+  .interest{color:var(--danger)}
+  .total{color:var(--accent2);font-size:1.3rem}
+  .foot{color:var(--sub);font-size:.8rem;text-align:center;margin-top:20px}
+  .disc{color:var(--sub);font-size:.8rem;margin-top:14px;border-top:1px solid var(--line);padding-top:10px}
+</style>
+</head>
+<body>
+<header>
+  <h1>💳 分割・リボ 総支払額シミュレーター</h1>
+  <p class="lead">購入額・年利・回数を入れると、利息を含む総支払額と毎月の返済額を計算します（元利均等）。入力は端末内のみ・外部送信なし。</p>
+</header>
+<main>
+  <div class="card">
+    <label>購入額（元金）</label>
+    <input type="number" id="principal" inputmode="numeric" placeholder="例: 200000">
+    <label>実質年率（％）　※リボは15％前後が多い</label>
+    <input type="number" id="apr" inputmode="decimal" step="0.1" placeholder="例: 15">
+    <label>支払回数（月数）</label>
+    <input type="number" id="months" inputmode="numeric" placeholder="例: 24">
+    <button class="act" id="calc">総支払額を計算する</button>
+  </div>
+
+  <div class="card" id="res" style="display:none">
+    <div class="res-row"><span class="k">毎月の返済額</span><span class="v" id="monthly"></span></div>
+    <div class="res-row"><span class="k">元金</span><span class="v" id="rprincipal"></span></div>
+    <div class="res-row"><span class="k">利息の総額（多く払う分）</span><span class="v interest" id="interest"></span></div>
+    <div class="res-row" style="border-bottom:none;margin-top:6px"><span class="k">総支払額</span><span class="v total" id="total"></span></div>
+    <div id="ratio" style="color:var(--sub);font-size:.88rem;margin-top:8px"></div>
+    <div style="margin-top:12px"><button class="btn-ghost" id="copy">結果をコピー</button></div>
+    <div class="disc">※ 元利均等返済（毎月の返済額が一定）での概算です。実際のリボ払い（残高スライド・定額方式など）や分割手数料の計算方法はカード会社・契約により異なり、端数処理・初回調整で数百円単位の差が出ます。正確な額は利用先の規約・明細でご確認ください。</div>
+  </div>
+  <p class="foot">完全オフライン。入力内容は外部に送信されません。</p>
+</main>
+<script>
+(function(){
+  "use strict";
+  var $=function(id){return document.getElementById(id);};
+  var yen=function(n){ return "¥"+Math.round(n).toLocaleString("ja-JP"); };
+
+  // 元利均等返済の毎月返済額:
+  //   月利 i = 年率/100/12
+  //   月返済 A = P * i * (1+i)^n / ((1+i)^n - 1)    （i>0）
+  //   i=0（無利息）なら A = P / n
+  function monthlyPayment(P, aprPct, n){
+    var i = aprPct/100/12;
+    if(i === 0){ return P / n; }
+    var pow = Math.pow(1+i, n);
+    return P * i * pow / (pow - 1);
+  }
+
+  $("calc").addEventListener("click",function(){
+    var P = parseFloat($("principal").value);
+    var apr = parseFloat($("apr").value);
+    var n = parseInt($("months").value, 10);
+    if(!P || P<=0 || isNaN(apr) || apr<0 || !n || n<=0){ return; }
+
+    var A = monthlyPayment(P, apr, n);
+    var total = A * n;
+    var interest = total - P;
+
+    $("monthly").textContent = yen(A);
+    $("rprincipal").textContent = yen(P);
+    $("interest").textContent = "+"+yen(interest);
+    $("total").textContent = yen(total);
+    var pct = P>0 ? (interest/P*100) : 0;
+    $("ratio").textContent = "元金に対して利息は約 "+pct.toFixed(1)+"% 上乗せ（"+n+"回払い・年率"+apr+"%）";
+    $("res").style.display="block";
+    $("res").__d = {A:A,P:P,interest:interest,total:total,n:n,apr:apr};
+    $("res").scrollIntoView({behavior:"smooth",block:"nearest"});
+  });
+
+  $("copy").addEventListener("click",function(){
+    var d=$("res").__d; if(!d)return;
+    var text="【分割・リボ 総支払額の概算】\n"
+      +"元金: "+yen(d.P)+"（年率"+d.apr+"% / "+d.n+"回）\n"
+      +"毎月の返済額: "+yen(d.A)+"\n"
+      +"利息の総額: +"+yen(d.interest)+"\n"
+      +"総支払額: "+yen(d.total)+"\n"
+      +"※元利均等での概算。正確な額は利用先の規約・明細で確認。";
+    if(navigator.clipboard){navigator.clipboard.writeText(text).then(function(){$("copy").textContent="コピーしました";setTimeout(function(){$("copy").textContent="結果をコピー";},1500);});}
+  });
+})();
+</script>
+</body>
+</html>
